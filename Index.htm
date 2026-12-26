@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binance Futures Desk</title>
+<style>
+:root{--bg:#0b0e11;--card:#161a1e;--line:#2b3139;--tx:#eaecef;--mu:#848e9c;--y:#f0b90b;--g:#0ecb81;--r:#f6465d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif}
+header,main{max-width:1100px;margin:auto;padding:10px}h1{font-size:18px;margin:4px 0;color:var(--y)}h2{font-size:12px;text-transform:uppercase;color:var(--mu);margin:0 0 10px}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}
+input,select,button{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:9px;font-size:14px}
+button{cursor:pointer}button.on{background:var(--y);color:#000;font-weight:700}
+label{font-size:11px;color:var(--mu);display:block;margin-bottom:3px}.f{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-top:8px}.stats div{background:var(--bg);border-radius:6px;padding:8px}
+.stats b{display:block;font-size:15px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right;font-size:12px}td:first-child,th:first-child{text-align:left}th{color:var(--mu)}
+.g{color:var(--g)}.r{color:var(--r)}.y{color:var(--y)}.mu{color:var(--mu);font-size:12px}.scroll{overflow-x:auto}
+#price{font-size:30px;font-weight:700}#warn{color:var(--r);font-size:13px}
+</style></head><body>
+<header>
+<h1>Binance Futures Desk</h1>
+<div class="f"><div><label>Pair (type to search)</label><input id="sym" list="syms" value="BTCUSDT" autocomplete="off"><datalist id="syms"></datalist></div>
+<div><label>Feed</label><div id="status" class="y" style="padding:9px 0">Connecting…</div></div></div>
+<div id="price">—</div>
+<div class="stats"><div><label>Mark (triggers liquidation)</label><b id="mark">—</b></div><div><label>Index</label><b id="index">—</b></div><div><label>24h change</label><b id="chg">—</b></div><div><label>24h high / low</label><b id="hl">—</b></div><div><label>24h volume</label><b id="vol">—</b></div><div><label>Funding / next</label><b id="fund">—</b></div></div>
+</header>
+<main class="grid">
+<section class="card"><h2>Position</h2>
+<div class="f"><button id="long" class="on">LONG</button><button id="short">SHORT</button></div>
+<div class="f"><div><label>Margin mode</label><select id="mode"><option value="iso">Isolated</option><option value="cross">Cross</option></select></div><div><label>Leverage (x)</label><input id="lev" type="number" value="10" min="1"></div></div>
+<div class="f"><div><label>Entry price</label><input id="entry" type="number" step="any"></div><div><label>Exit / target price</label><input id="exit" type="number" step="any"></div></div>
+<div class="f"><button id="useE">Entry = live price</button><button id="useX">Exit = live price</button></div>
+<div class="f"><div><label>Initial margin (USDT)</label><input id="margin" type="number" value="10" step="any"></div><div><label>Wallet balance (cross / risk)</label><input id="wallet" type="number" value="100" step="any"></div></div>
+<div class="f"><div><label>Entry fee %</label><input id="fo" type="number" value="0.05" step="any"></div><div><label>Exit fee %</label><input id="fc" type="number" value="0.05" step="any"></div></div>
+<div class="f"><div><label>Extra isolated margin added</label><input id="extra" type="number" value="0" step="any"></div><div><label>Funding periods held</label><input id="periods" type="number" value="0"></div></div>
+<div class="f"><div><label>Cross: other positions' unrealised PnL</label><input id="upnl" type="number" value="0" step="any"></div><div><label>Cross: other positions' maint. margin</label><input id="tmm" type="number" value="0" step="any"></div></div>
+</section>
+<section class="card"><h2>Result</h2><div id="liqSrc"></div><div class="stats" id="out"></div><p id="warn"></p>
+<h2 style="margin-top:12px">Target price by ROI (before fees)</h2><div class="scroll"><table id="roi"></table></div></section>
+
+<section class="card"><h2>Exact liquidation: load your margin tiers</h2>
+<p class="mu">Binance only gives tiers to a signed-in account. Option 1: create a <b>read-only</b> API key (trading and withdrawal OFF). It stays in this page's memory, is never saved, and is sent only to fapi.binance.com. Use only a copy of this file that you trust.</p>
+<div class="f"><div><label>API key</label><input id="key" type="password" autocomplete="off"></div><div><label>Secret key</label><input id="sec" type="password" autocomplete="off"></div></div>
+<button id="load">Load tiers for this pair</button><p id="tierMsg" class="mu"></p>
+<p class="mu">Option 2: copy the tier for your position size from Binance → Futures → Leverage &amp; Margin.</p>
+<div class="f"><div><label>Maintenance margin rate %</label><input id="mmr" type="number" step="any" placeholder="e.g. 0.4"></div><div><label>Maintenance amount (USDT)</label><input id="cum" type="number" step="any" placeholder="e.g. 0"></div></div></section>
+
+<section class="card"><h2>Risk-based position size</h2>
+<div class="f"><div><label>Risk per trade (% of wallet)</label><input id="risk" type="number" value="1" step="any"></div><div><label>Stop-loss price</label><input id="sl" type="number" step="any"></div></div>
+<div class="stats" id="riskOut"></div><p id="riskWarn" class="r"></p></section>
+
+<section class="card" style="grid-column:1/-1"><h2>Live market scenario (closed candles)</h2>
+<div id="verdict" style="font-size:16px;margin-bottom:8px">Loading…</div>
+<div class="scroll"><table id="an"></table></div><div class="stats" id="extraStats"></div>
+<p class="mu">Rule-based reading of past candles, not a prediction or financial advice. FVG = nearest unfilled 3-candle gap. Structure = last two swing highs and lows.</p></section>
+</main>
+<script>
+// Pure maths (USDⓈ-M linear contracts)
+const Core={
+ pnl:(s,q,e,x)=>s*(x-e)*q,
+ target:(s,e,lev,roi)=>e*(1+s*roi/100/lev),
+ breakeven:(s,e,fo,fc)=>e*(1+s*fo)/(1-s*fc),
+ // Binance: LP=(WB-TMM+UPNL+cum-s*Q*E)/(Q*MMR-s*Q); tier chosen by notional AT liquidation
+ liq(s,q,e,bal,tiers){
+  for(const t of tiers){const p=(bal+t.cum-s*q*e)/(q*t.mmr-s*q),n=q*p;
+   if(p>0&&n>=t.floor&&n<t.cap)return{price:p,tier:t};}
+  return null;
+ },
+ floorStep(v,step){const d=(String(step).split('.')[1]||'').replace(/0+$/,'').length;return +(Math.floor(v/step+1e-9)*step).toFixed(d)},
+ ema(a,n){if(a.length<n)return null;let v=a.slice(0,n).reduce((x,y)=>x+y)/n;for(let i=n;i<a.length;i++)v+=(a[i]-v)*2/(n+1);return v},
+ rsi(c,n=14){if(c.length<=n)return null;let g=0,l=0;for(let i=1;i<c.length;i++){const d=c[i]-c[i-1],u=Math.max(d,0),w=Math.max(-d,0);if(i<=n){g+=u/n;l+=w/n}else{g=(g*(n-1)+u)/n;l=(l*(n-1)+w)/n}}return l?100-100/(1+g/l):g?100:50},
+ atr(k,n=14){if(k.length<=n)return null;let a=0;for(let i=1;i<k.length;i++){const tr=Math.max(k[i].h-k[i].l,Math.abs(k[i].h-k[i-1].c),Math.abs(k[i].l-k[i-1].c));a=i<=n?a+tr/n:(a*(n-1)+tr)/n}return a},
+ swings(k,w=3){const H=[],L=[];for(let i=w;i<k.length-w;i++){const s=k.slice(i-w,i+w+1);if(k[i].h===Math.max(...s.map(x=>x.h)))H.push(k[i].h);if(k[i].l===Math.min(...s.map(x=>x.l)))L.push(k[i].l)}return{H,L}},
+ fvg(k){const price=k[k.length-1].c,z=[];for(let i=2;i<k.length;i++){const a=k[i-2],b=k[i],r=k.slice(i+1);
+   if(b.l>a.h){let top=b.l;r.forEach(x=>top=Math.min(top,x.l));if(top>a.h)z.push({type:'Bull',lo:a.h,hi:top})}
+   if(b.h<a.l){let bot=b.h;r.forEach(x=>bot=Math.max(bot,x.h));if(bot<a.l)z.push({type:'Bear',lo:bot,hi:a.l})}}
+  const d=x=>price<x.lo?x.lo-price:price>x.hi?price-x.hi:0;return z.sort((a,b)=>d(a)-d(b))[0]||null}
+};
+if(typeof module!=='undefined')module.exports=Core;
+</script>
+<script>
+const API='https://fapi.binance.com',WS='wss://fstream.binance.com/market/stream?streams=';
+const $=id=>document.getElementById(id),num=id=>parseFloat($(id).value);
+const S={side:1,sym:'',info:{},tiers:{},live:{},ws:null,lastMsg:0,gen:0};
+const get=async(u,o)=>{const r=await fetch(API+u,o);const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.msg||('HTTP '+r.status));return j};
+const dec=()=>{const t=S.info[S.sym]?.tick||'0.01';return(t.split('.')[1]||'').replace(/0+$/,'').length};
+const px=v=>v==null||!isFinite(v)?'—':(+v).toFixed(dec());
+const money=v=>isFinite(v)?(v<0?'-':'')+Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:4,minimumFractionDigits:2}):'—';
+const big=v=>Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:2}).format(v);
+const card=(l,v,c='')=>`<div><label>${l}</label><b class="${c}">${v}</b></div>`;
+const sign=v=>v>=0?'g':'r';
+
+async function init(){
+ try{
+  const x=await get('/fapi/v1/exchangeInfo');
+  x.symbols.filter(s=>s.status==='TRADING'&&['USDT','USDC'].includes(s.quoteAsset)).forEach(s=>{
+   const f=Object.fromEntries(s.filters.map(f=>[f.filterType,f]));
+   S.info[s.symbol]={tick:f.PRICE_FILTER.tickSize,step:f.LOT_SIZE.stepSize,min:+f.LOT_SIZE.minQty,minN:+(f.MIN_NOTIONAL?.notional||0)}});
+  $('syms').innerHTML=Object.keys(S.info).sort().map(s=>`<option value="${s}">`).join('');
+  select('BTCUSDT');
+ }catch(e){$('status').className='r';$('status').textContent='Cannot reach Binance: '+e.message;setTimeout(init,8000)}
+}
+function select(sym){
+ if(!S.info[sym]||sym===S.sym)return;
+ S.sym=sym;S.gen++;S.live={};S.lastMsg=0;
+ ['entry','exit','sl','mmr','cum'].forEach(i=>$(i).value='');
+ ['price','mark','index','chg','hl','vol','fund'].forEach(i=>$(i).textContent='—');
+ $('an').innerHTML=$('extraStats').innerHTML='';$('verdict').textContent='Loading…';$('tierMsg').textContent='';
+ connect();rest();analyse();calc();
+}
+function connect(){
+ if(S.ws){S.ws.onclose=null;S.ws.close()}
+ const s=S.sym.toLowerCase(),g=S.gen;
+ S.ws=new WebSocket(WS+[s+'@aggTrade',s+'@markPrice@1s',s+'@ticker'].join('/'));
+ S.ws.onmessage=ev=>{if(g!==S.gen)return;const d=JSON.parse(ev.data).data;if(!d)return;const L=S.live;
+  if(d.e==='aggTrade')L.last=+d.p;
+  if(d.e==='markPriceUpdate'){L.mark=+d.p;L.index=+d.i;L.rate=+d.r;L.next=d.T}
+  if(d.e==='24hrTicker'){L.last??=+d.c;L.chg=+d.P;L.high=+d.h;L.low=+d.l;L.qv=+d.q}
+  S.lastMsg=Date.now();paint()};
+ S.ws.onclose=()=>setTimeout(()=>g===S.gen&&connect(),3000);
+}
+async function rest(){
+ const g=S.gen,q='?symbol='+S.sym;
+ try{const [p,t]=await Promise.all([get('/fapi/v1/premiumIndex'+q),get('/fapi/v1/ticker/24hr'+q)]);
+  if(g!==S.gen)return;
+  Object.assign(S.live,{mark:+p.markPrice,index:+p.indexPrice,rate:+p.lastFundingRate,next:p.nextFundingTime,last:+t.lastPrice,chg:+t.priceChangePercent,high:+t.highPrice,low:+t.lowPrice,qv:+t.quoteVolume});
+  S.restOk=Date.now();paint();
+ }catch(e){}
+}
+function paint(){
+ const L=S.live;if(L.last==null)return;
+ const first=!$('entry').value;
+ $('price').textContent=px(L.last);$('price').className=sign(L.chg);
+ $('mark').textContent=px(L.mark);$('index').textContent=px(L.index);
+ $('chg').textContent=isFinite(L.chg)?L.chg.toFixed(2)+'%':'—';$('chg').className=sign(L.chg);
+ $('hl').textContent=px(L.high)+' / '+px(L.low);$('vol').textContent=isFinite(L.qv)?big(L.qv):'—';
+ const m=Math.max(0,L.next-Date.now());
+ $('fund').textContent=isFinite(L.rate)?`${(L.rate*100).toFixed(4)}% · ${Math.floor(m/36e5)}h ${Math.floor(m/6e4)%60}m`:'—';
+ if(first){$('entry').value=$('exit').value=px(L.last);calc()}
+}
+setInterval(()=>{if(!S.sym)return;const age=Date.now()-S.lastMsg;
+ if(age<5000){$('status').textContent='● LIVE (stream)';$('status').className='g'}
+ else{const ok=Date.now()-(S.restOk||0)<12000;$('status').textContent=ok?'● Polling every 5s':'● STALE: prices not updating';$('status').className=ok?'y':'r'}},1000);
+setInterval(()=>S.sym&&Date.now()-S.lastMsg>5000&&rest(),5000);
+setInterval(()=>S.sym&&analyse(),60000);
+
+function calc(){
+ const s=S.side,e=num('entry'),x=num('exit'),lev=num('lev'),m=num('margin'),i=S.info[S.sym];
+ $('out').innerHTML=$('roi').innerHTML=$('riskOut').innerHTML='';$('warn').textContent=$('riskWarn').textContent=$('liqSrc').textContent='';
+ if(!i||!(e>0&&lev>=1&&m>0))return;
+ const w=[],q=Core.floorStep(m*lev/e,+i.step),fo=(num('fo')||0)/100,fc=(num('fc')||0)/100;
+ if(q<i.min||q*e<i.minN)w.push(`Order too small for ${S.sym}: minimum notional ${i.minN}, minimum quantity ${i.min}.`);
+ if(!(q>0)){$('warn').textContent=w.join(' ');return}
+ const im=q*e/lev,tiers=S.tiers[S.sym];let use=null,src='';
+ if(tiers){use=tiers;src='<b class="g">EXACT TIERS: loaded from your Binance account</b>';
+  const t=tiers.find(t=>q*e>=t.floor&&q*e<t.cap);
+  if(!t||lev>t.lev)w.push(`Binance rejects ${lev}x at this size (max ${t?t.lev+'x':'exceeded'}).`)}
+ else if($('mmr').value!==''&&num('mmr')>=0){use=[{floor:0,cap:Infinity,mmr:num('mmr')/100,cum:num('cum')||0}];src='<b class="y">MANUAL TIER: correct only if you copied the right tier</b>'}
+ else src='<b class="r">No liquidation price until you load or enter margin tiers (card below)</b>';
+ $('liqSrc').innerHTML=src;
+ const cross=$('mode').value==='cross';
+ const bal=cross?(num('wallet')||0)-(num('tmm')||0)+(num('upnl')||0):im+(num('extra')||0);
+ const lq=use&&Core.liq(s,q,e,bal,use);
+ const gross=x>0?Core.pnl(s,q,e,x):NaN,fees=q*e*fo+q*x*fc;
+ // + funding = paid by you; estimate at current rate on entry notional
+ const fund=s*q*e*(S.live.rate||0)*(num('periods')||0),net=gross-fees-fund;
+ const ref=S.live.mark||e,dist=lq?(lq.price-ref)/ref*100:NaN;
+ $('out').innerHTML=card('Liquidation price',use?(lq?px(lq.price):'None'):'—','y')+card('Distance from mark',lq?dist.toFixed(2)+'%':'—')+
+  card('PnL (gross)',money(gross),sign(gross))+card('ROI (gross)',(gross/im*100).toFixed(2)+'%',sign(gross))+
+  card('Net PnL',money(net),sign(net))+card('Net ROI',(net/im*100).toFixed(2)+'%',sign(net))+
+  card('Fees (open+close)',money(fees))+card('Funding (est.)',money(-fund),sign(-fund))+
+  card('Quantity',q)+card('Position value',money(q*e))+card('Initial margin',money(im))+card('Break-even',px(Core.breakeven(s,e,fo,fc)))+
+  (use&&lq?card('Tier MMR / amount',(lq.tier.mmr*100).toFixed(2)+'% / '+lq.tier.cum):'');
+ if(!cross&&im>num('wallet'))w.push('Margin is larger than your wallet balance.');
+ if(lq&&S.live.mark&&s*(S.live.mark-lq.price)<=0)w.push('Mark price is already past this liquidation price.');
+ if(lev>=20)w.push(`${lev}x: a ${(100/lev).toFixed(2)}% move against you loses the whole initial margin.`);
+ $('warn').textContent=w.join(' ');
+ $('roi').innerHTML='<tr><th>ROI</th><th>Price</th><th>PnL</th></tr>'+[-50,-25,25,50,100,200].map(r=>{const p=Core.target(s,e,lev,r);return p>0?`<tr><td class="${sign(r)}">${r}%</td><td>${px(p)}</td><td>${money(im*r/100)}</td></tr>`:''}).join('');
+
+ const sl=num('sl'),wal=num('wallet'),risk=num('risk');
+ if(!(sl>0&&wal>0&&risk>0))return;
+ if(s*(e-sl)<=0){$('riskWarn').textContent=`Stop-loss must be ${s>0?'below':'above'} entry.`;return}
+ const rq=Core.floorStep(wal*risk/100/(Math.abs(e-sl)+e*fo+sl*fc),+i.step),rm=rq*e/lev;
+ $('riskOut').innerHTML=card('Quantity',rq)+card('Position value',money(rq*e))+card('Margin needed',money(rm))+card('Loss at stop incl. fees',money(rq*(Math.abs(e-sl)+e*fo+sl*fc)),'r');
+ const rw=[];
+ if(rq<i.min||rq*e<i.minN)rw.push('Below Binance minimum order: this risk limit and stop cannot be traded on this pair.');
+ if(rm>wal)rw.push('Needs more margin than your wallet: raise leverage or reduce risk.');
+ const rl=use&&rq>0&&Core.liq(s,rq,e,cross?bal:rm,use);
+ if(rl&&s*(sl-rl.price)<=0)rw.push(`Liquidation (${px(rl.price)}) comes BEFORE your stop. Lower leverage.`);
+ $('riskWarn').textContent=rw.join(' ');
+}
+
+async function loadTiers(){
+ const key=$('key').value.trim(),sec=$('sec').value.trim(),sym=S.sym,msg=$('tierMsg');
+ if(!key||!sec){msg.textContent='Enter both keys.';return}
+ msg.textContent='Loading…';
+ try{
+  const {serverTime}=await get('/fapi/v1/time'),qs=`symbol=${sym}&recvWindow=5000&timestamp=${serverTime}`,enc=new TextEncoder();
+  const k=await crypto.subtle.importKey('raw',enc.encode(sec),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=[...new Uint8Array(await crypto.subtle.sign('HMAC',k,enc.encode(qs)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+  const r=await get(`/fapi/v1/leverageBracket?${qs}&signature=${sig}`,{headers:{'X-MBX-APIKEY':key}});
+  const o=Array.isArray(r)?r[0]:r;
+  S.tiers[sym]=o.brackets.map(b=>({floor:+b.notionalFloor,cap:+b.notionalCap,mmr:+b.maintMarginRatio,cum:+b.cum,lev:+b.initialLeverage}));
+  msg.textContent=`${o.brackets.length} tiers loaded for ${sym}. Max ${S.tiers[sym][0].lev}x.`;calc();
+ }catch(e){msg.textContent='Failed: '+e.message+'. Use option 2.'}
+}
+
+async function analyse(){
+ const g=S.gen,sym=S.sym;
+ try{
+  const tfs=['15m','1h','4h','1d'];
+  const data=await Promise.all(tfs.map(t=>get(`/fapi/v1/klines?symbol=${sym}&interval=${t}&limit=500`)));
+  if(g!==S.gen)return;
+  let total=0,rows='<tr><th>TF</th><th>Trend</th><th>Structure</th><th>RSI</th><th>ATR%</th><th>Swing H</th><th>Swing L</th><th>Nearest FVG</th></tr>';
+  data.forEach((raw,j)=>{
+   const k=raw.filter(c=>c[6]<Date.now()).map(c=>({h:+c[2],l:+c[3],c:+c[4]}));
+   if(k.length<20){rows+=`<tr><td>${tfs[j]}</td><td colspan="7">Not enough history</td></tr>`;return}
+   const c=k.map(x=>x.c),p=c[c.length-1],a=Core.ema(c,20),b=Core.ema(c,50),d=Core.ema(c,200),{H,L}=Core.swings(k),f=Core.fvg(k);
+   const tr=b==null?0:p>a&&a>b?1:p<a&&a<b?-1:0;
+   const [h1,h2]=H.slice(-2),[l1,l2]=L.slice(-2),st=h2>h1&&l2>l1?1:h2<h1&&l2<l1?-1:0;
+   total+=tr+st+(d==null?0:p>d?1:-1);
+   const lab=v=>`<span class="${v>0?'g':v<0?'r':'y'}">${v>0?'Bull':v<0?'Bear':'Mixed'}</span>`;
+   const rs=Core.rsi(c),at=Core.atr(k);
+   rows+=`<tr><td>${tfs[j]}</td><td>${lab(tr)}</td><td>${lab(st)}</td><td>${rs.toFixed(1)}</td><td>${(at/p*100).toFixed(2)}</td><td>${px(h2??h1)}</td><td>${px(l2??l1)}</td><td>${f?`${f.type} ${px(f.lo)}–${px(f.hi)}`:'—'}</td></tr>`});
+  $('an').innerHTML=rows;
+  const v=total>=6?['BULLISH alignment','g']:total<=-6?['BEARISH alignment','r']:['NO CLEAR EDGE: timeframes disagree or are flat','y'];
+  $('verdict').innerHTML=`<b class="${v[1]}">${v[0]}</b> <span class="mu">score ${total>0?'+':''}${total} of ±12 · ${new Date().toLocaleTimeString()}</span>`;
+  const [oi,ls]=await Promise.all([get('/fapi/v1/openInterest?symbol='+sym).catch(()=>null),get(`/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=1h&limit=1`).catch(()=>null)]);
+  if(g!==S.gen)return;
+  $('extraStats').innerHTML=card('Open interest (coins)',oi?big(+oi.openInterest):'n/a')+card('Long/short accounts (1h)',ls?.[0]?(+ls[0].longShortRatio).toFixed(2):'n/a');
+ }catch(e){if(g===S.gen){$('verdict').textContent='Analysis unavailable: '+e.message;$('an').innerHTML=''}}
+}
+
+$('sym').onchange=e=>{const v=e.target.value.trim().toUpperCase();if(S.info[v])select(v);else e.target.value=S.sym};
+$('sym').onfocus=e=>e.target.select();
+for(const [id,v] of [['long',1],['short',-1]])$(id).onclick=()=>{S.side=v;$('long').className=v>0?'on':'';$('short').className=v<0?'on':'';calc()};
+$('useE').onclick=()=>{if(S.live.last){$('entry').value=px(S.live.last);calc()}};
+$('useX').onclick=()=>{if(S.live.last){$('exit').value=px(S.live.last);calc()}};
+$('load').onclick=loadTiers;
+document.querySelectorAll('input,select').forEach(el=>{if(!['sym','key','sec'].includes(el.id))el.addEventListener('input',calc)});
+init();
+</script>
+</body></html>
